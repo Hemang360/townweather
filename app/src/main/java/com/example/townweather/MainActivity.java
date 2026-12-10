@@ -5,6 +5,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.location.Address;
 import android.location.Geocoder;
@@ -13,6 +15,7 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -20,6 +23,7 @@ import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.Filter;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,6 +44,7 @@ import org.osmdroid.views.overlay.Marker;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +73,11 @@ public class MainActivity extends Activity {
     private static final String[] MAP_NAMES = {"🗺 Street", "⛰ Terrain", "🛰 Satellite"};
 
     private TextView place, coords, icon, temp, condition, details;
+    private LinearLayout forecast;
+    private Button unitButton;
+    private SharedPreferences prefs;
+    private boolean fahrenheit;
+    private JSONObject lastWeather; // kept so the °C/°F switch can redraw without refetching
     private MapView map;
     private Marker marker;
     private int mapType = 0;
@@ -90,7 +100,19 @@ public class MainActivity extends Activity {
         temp = findViewById(R.id.temp);
         condition = findViewById(R.id.condition);
         details = findViewById(R.id.details);
+        forecast = findViewById(R.id.forecast);
         setSky(SKY[0]);
+
+        prefs = getPreferences(MODE_PRIVATE);
+        fahrenheit = prefs.getBoolean("fahrenheit", false);
+        unitButton = findViewById(R.id.unitButton);
+        unitButton.setText(fahrenheit ? "Switch to °C" : "Switch to °F");
+        unitButton.setOnClickListener(v -> {
+            fahrenheit = !fahrenheit;
+            prefs.edit().putBoolean("fahrenheit", fahrenheit).apply();
+            unitButton.setText(fahrenheit ? "Switch to °C" : "Switch to °F");
+            render();
+        });
 
         AutoCompleteTextView townInput = findViewById(R.id.townInput);
         townInput.setAdapter(new TownAdapter());
@@ -275,41 +297,79 @@ public class MainActivity extends Activity {
     /** Runs on a background thread. name == null means "work out the town name from the coordinates". */
     private void fetchWeather(double lat, double lon, String name) throws Exception {
         String placeName = name != null ? name : townName(lat, lon);
+        // Always fetched in °C; the °F view is converted locally. 8 days = today + the upcoming 7.
         JSONObject w = getJson("https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
                 + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
-                + "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1");
-        JSONObject cur = w.getJSONObject("current");
-        JSONObject daily = w.getJSONObject("daily");
-
-        int kind = kind(cur.getInt("weather_code"));
-        boolean night = cur.optInt("is_day", 1) == 0;
-        String emoji = night && kind == 0 ? "🌙" : EMOJI[kind];
-        String tempText = Math.round(cur.getDouble("temperature_2m")) + "°C";
-        String detailText = "Feels like " + Math.round(cur.getDouble("apparent_temperature")) + "°C\n"
-                + "High " + Math.round(daily.getJSONArray("temperature_2m_max").getDouble(0)) + "°  ·  "
-                + "Low " + Math.round(daily.getJSONArray("temperature_2m_min").getDouble(0)) + "°\n"
-                + "💧 Humidity " + cur.getInt("relative_humidity_2m") + "%   "
-                + "💨 Wind " + cur.getDouble("wind_speed_10m") + " km/h";
+                + "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=8");
 
         runOnUiThread(() -> {
             lastLat = lat;
             lastLon = lon;
             lastPlace = placeName;
-            place.setText(placeName);
-            coords.setText(String.format(Locale.US, "%.4f, %.4f", lat, lon));
-            icon.setText(emoji);
-            temp.setText(tempText);
-            condition.setText(LABEL[kind] + (night ? " · Night" : ""));
-            details.setText(detailText);
-            setSky(night ? NIGHT : SKY[kind]);
+            lastWeather = w;
+            render();
 
             GeoPoint point = new GeoPoint(lat, lon);
             marker.setPosition(point);
-            marker.setTitle(placeName + "\n" + tempText + ", " + LABEL[kind]);
             if (!map.getOverlays().contains(marker)) map.getOverlays().add(marker);
             map.getController().animateTo(point, 11.0, 800L);
             map.invalidate();
         });
+    }
+
+    /** UI thread. Draws lastWeather in the chosen unit; called after a fetch and when the unit changes. */
+    private void render() {
+        if (lastWeather == null) return;
+        try {
+            JSONObject cur = lastWeather.getJSONObject("current");
+            JSONObject daily = lastWeather.getJSONObject("daily");
+            JSONArray days = daily.getJSONArray("time");
+            JSONArray codes = daily.getJSONArray("weather_code");
+            JSONArray max = daily.getJSONArray("temperature_2m_max");
+            JSONArray min = daily.getJSONArray("temperature_2m_min");
+
+            int kind = kind(cur.getInt("weather_code"));
+            boolean night = cur.optInt("is_day", 1) == 0;
+            String unit = fahrenheit ? "°F" : "°C";
+            String tempText = deg(cur.getDouble("temperature_2m")) + unit;
+
+            place.setText(lastPlace);
+            coords.setText(String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon));
+            icon.setText(night && kind == 0 ? "🌙" : EMOJI[kind]);
+            temp.setText(tempText);
+            condition.setText(LABEL[kind] + (night ? " · Night" : ""));
+            details.setText("Feels like " + deg(cur.getDouble("apparent_temperature")) + unit + "\n"
+                    + "High " + deg(max.getDouble(0)) + "°  ·  Low " + deg(min.getDouble(0)) + "°\n"
+                    + "💧 Humidity " + cur.getInt("relative_humidity_2m") + "%   "
+                    + "💨 Wind " + cur.getDouble("wind_speed_10m") + " km/h");
+            setSky(night ? NIGHT : SKY[kind]);
+            marker.setTitle(lastPlace + "\n" + tempText + ", " + LABEL[kind]);
+
+            // Upcoming 7 days (index 0 is today, already shown in the card above)
+            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            SimpleDateFormat label = new SimpleDateFormat("EEE d", Locale.getDefault());
+            forecast.removeAllViews();
+            for (int i = 1; i < days.length(); i++) {
+                TextView d = new TextView(this);
+                d.setText(label.format(iso.parse(days.getString(i))) + "\n"
+                        + EMOJI[kind(codes.getInt(i))] + "\n"
+                        + deg(max.getDouble(i)) + "° / " + deg(min.getDouble(i)) + "°");
+                d.setGravity(Gravity.CENTER);
+                d.setTextColor(Color.WHITE);
+                d.setTextSize(13);
+                d.setLineSpacing(0, 1.2f);
+                int pad = Math.round(10 * getResources().getDisplayMetrics().density);
+                d.setPadding(pad, 0, pad, 0);
+                forecast.addView(d);
+            }
+            findViewById(R.id.forecastScroll).setVisibility(View.VISIBLE);
+        } catch (Exception e) {
+            status("⚠ Could not read weather data");
+        }
+    }
+
+    private long deg(double celsius) {
+        return Math.round(fahrenheit ? celsius * 9 / 5 + 32 : celsius);
     }
 
     private String townName(double lat, double lon) {

@@ -94,9 +94,10 @@
                 android:textSize="52sp" />
 
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
+                android:layout_weight="1"
                 android:orientation="vertical">
 
                 <TextView
@@ -115,6 +116,20 @@
                     android:textColor="#FFFFFF"
                     android:textSize="16sp" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/unitButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="top"
+                android:background="@drawable/pill"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Switch to °F"
+                android:textAllCaps="false"
+                android:textColor="#222222"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <TextView
@@ -126,6 +141,25 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
     </LinearLayout>
+
+    <!-- Upcoming 7 days, filled in by MainActivity -->
+    <HorizontalScrollView
+        android:id="@+id/forecastScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/card"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/forecast"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <!-- Map with buttons on top -->
     <FrameLayout
