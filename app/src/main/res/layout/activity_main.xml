@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -10,11 +14,11 @@
     <LinearLayout
         android:id="@+id/searchBar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="56dp"
         android:background="@drawable/pill"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="16dp"
+        android:paddingStart="20dp"
         android:paddingEnd="4dp">
 
         <AutoCompleteTextView
@@ -27,146 +31,246 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="@null"
-            android:hint="Search a town or city…"
+            android:hint="Search town or city"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:singleLine="true"
             android:textColor="#222222"
-            android:textColorHint="#888888" />
+            android:textColorHint="#607D8B" />
 
-        <Button
+        <ImageButton
             android:id="@+id/searchButton"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:text="🔍"
-            android:textSize="18sp" />
-
-        <Button
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Search"
+            android:src="@drawable/ic_search" />
+        <ImageButton
             android:id="@+id/locationButton"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:minWidth="0dp"
-            android:text="📍"
-            android:textSize="18sp" />
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Use my location"
+            android:src="@drawable/ic_location" />
     </LinearLayout>
 
-    <!-- Weather card -->
+    <!-- Current weather -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:background="@drawable/card"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:layout_marginTop="24dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <TextView
             android:id="@+id/place"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="Town Weather"
             android:textColor="#FFFFFF"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:textSize="20sp"
+            android:fontFamily="sans-serif-medium" />
 
-        <TextView
-            android:id="@+id/coords"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Search a town, tap 📍, or tap the map"
-            android:textColor="#DDFFFFFF"
-            android:textSize="13sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/icon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="🌍"
-                android:textSize="52sp" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/temp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="--°"
-                    android:textColor="#FFFFFF"
-                    android:textSize="52sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/condition"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp" />
-            </LinearLayout>
-
-            <Button
-                android:id="@+id/unitButton"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_gravity="top"
-                android:background="@drawable/pill"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="Switch to °F"
-                android:textAllCaps="false"
-                android:textColor="#222222"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/details"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:lineSpacingExtra="4dp"
+        <Button
+            android:id="@+id/unitButton"
+            android:layout_width="72dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/card"
+            android:contentDescription="Change temperature unit"
+            android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
     </LinearLayout>
 
-    <!-- Upcoming 7 days, filled in by MainActivity -->
-    <HorizontalScrollView
-        android:id="@+id/forecastScroll"
+    <!-- Loading and error messages -->
+    <TextView
+        android:id="@+id/status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/card"
-        android:paddingTop="8dp"
+        android:text="Search a town, use your location, or tap the map"
+        android:textColor="#B3FFFFFF"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/temp"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-light"
+            android:text="–°"
+            android:textColor="#FFFFFF"
+            android:textSize="88sp" />
+
+        <ImageView
+            android:id="@+id/icon"
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/condition"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp" />
+
+    <TextView
+        android:id="@+id/details"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="12dp"
+        android:textColor="#B3FFFFFF"
+        android:textSize="14sp" />
+
+    <!-- Conditions grid -->
+    <LinearLayout style="@style/Card" android:paddingTop="8dp" android:paddingBottom="8dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Humidity" />
+                <TextView android:id="@+id/humidity" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Wind" />
+                <TextView android:id="@+id/wind" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Rain chance" />
+                <TextView android:id="@+id/rain" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="UV index" />
+                <TextView android:id="@+id/uv" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Sunrise" />
+                <TextView android:id="@+id/sunrise" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Sunset" />
+                <TextView android:id="@+id/sunset" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <LinearLayout style="@style/Tile">
+                <TextView style="@style/TileLabel" android:text="Air quality (US AQI)" />
+                <TextView android:id="@+id/air" style="@style/TileValue" android:text="–" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Warnings -->
+    <LinearLayout
+        android:id="@+id/warningPanel"
+        style="@style/Card"
+        android:visibility="gone">
+
+        <TextView style="@style/SectionTitle" android:text="Warnings" />
+
+        <LinearLayout
+            android:id="@+id/warnings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+        <TextView
+            android:id="@+id/alerts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:drawablePadding="12dp"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+ />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Forecast estimates, not official warnings."
+            android:textColor="#B3FFFFFF"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Next 24 hours -->
+    <LinearLayout
+        android:id="@+id/hourlyPanel"
+        style="@style/Card"
+        android:visibility="gone">
+
+        <TextView style="@style/SectionTitle" android:text="Next 24 hours" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/hourly"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- Upcoming days -->
+    <LinearLayout
+        android:id="@+id/forecastPanel"
+        style="@style/Card"
+        android:paddingTop="4dp"
         android:paddingBottom="8dp"
-        android:scrollbars="none"
         android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/forecast"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+            android:gravity="center_vertical">
 
-    <!-- Map with buttons on top -->
+            <TextView
+                style="@style/SectionTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="Daily forecast" />
+
+            <Spinner
+                android:id="@+id/daysSpinner"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="Number of days" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/forecast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+
+    <!-- Map -->
     <FrameLayout
+        android:id="@+id/mapFrame"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="16dp"
-        android:layout_weight="1">
+        android:layout_height="320dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/card">
 
         <org.osmdroid.views.MapView
             android:id="@+id/map"
@@ -178,30 +282,44 @@
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
             android:layout_margin="8dp"
+            android:gravity="end"
             android:orientation="vertical">
 
             <Button
                 android:id="@+id/mapTypeButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/pill"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="🗺 Street"
-                android:textAllCaps="false"
-                android:textColor="#222222" />
+                style="@style/Chip" />
 
             <Button
                 android:id="@+id/openMapsButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                style="@style/Chip"
                 android:layout_marginTop="8dp"
-                android:background="@drawable/pill"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="↗ Open in Maps"
-                android:textAllCaps="false"
-                android:textColor="#222222" />
+                android:text="Open in Maps" />
         </LinearLayout>
     </FrameLayout>
+
+    <!-- Nearby cities -->
+    <LinearLayout
+        android:id="@+id/nearbyPanel"
+        style="@style/Card"
+        android:visibility="gone">
+
+        <TextView style="@style/SectionTitle" android:text="Nearby cities" />
+
+        <TextView
+            android:id="@+id/nearbyStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:drawablePadding="12dp"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+ />
+        <LinearLayout
+            android:id="@+id/nearbyList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+    </LinearLayout>
 </LinearLayout>
+</ScrollView>

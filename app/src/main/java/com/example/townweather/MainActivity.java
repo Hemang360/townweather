@@ -1,409 +1,489 @@
 package com.example.townweather;
 
-import android.Manifest;
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.location.Address;
 import android.location.Geocoder;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.util.Pair;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.Button;
-import android.widget.Filter;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.osmdroid.config.Configuration;
-import org.osmdroid.events.MapEventsReceiver;
-import org.osmdroid.tileprovider.tilesource.ITileSource;
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase;
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
-import org.osmdroid.util.MapTileIndex;
-import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.MapView;
-import org.osmdroid.views.overlay.CopyrightOverlay;
-import org.osmdroid.views.overlay.MapEventsOverlay;
-import org.osmdroid.views.overlay.Marker;
 
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Scanner;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
 
-    // WMO weather codes grouped by upper bound: https://open-meteo.com/en/docs
-    private static final int[] CODE_MAX = {0, 3, 48, 57, 67, 77, 82, 86, 99};
-    private static final String[] EMOJI = {"☀️", "⛅", "🌫️", "🌦️", "🌧️", "❄️", "🌧️", "🌨️", "⛈️"};
-    private static final String[] LABEL = {"Clear sky", "Partly cloudy", "Fog", "Drizzle", "Rain",
-            "Snow", "Rain showers", "Snow showers", "Thunderstorm"};
-    private static final int[][] SKY = {          // background gradient {top, bottom}
-            {0xFF2F80ED, 0xFF56CCF2}, {0xFF4B79A1, 0xFF7FA7C9}, {0xFF757F9A, 0xFFA7B0BE},
-            {0xFF4A6B8A, 0xFF7C93A8}, {0xFF314755, 0xFF5B7486}, {0xFF83A4D4, 0xFFB6C9E0},
-            {0xFF314755, 0xFF5B7486}, {0xFF83A4D4, 0xFFB6C9E0}, {0xFF232526, 0xFF414345}};
-    private static final int[] NIGHT = {0xFF0F2027, 0xFF2C5364};
-
-    // Map types, cycled by the map button. All keyless.
-    // (tile.openstreetmap.org blocks apps with "403 Access blocked"; CARTO now needs an API key.)
-    // ponytail: Esri basemaps are fine for student/dev use; a published app should get a free ArcGIS/MapTiler key
-    private static final ITileSource[] MAP_TYPES = {
-            esri("EsriStreet", "World_Street_Map", "Tiles © Esri, HERE, Garmin, © OpenStreetMap contributors"),
-            TileSourceFactory.OpenTopo,
-            esri("EsriSatellite", "World_Imagery", "Tiles © Esri, Maxar, Earthstar Geographics")};
-    private static final String[] MAP_NAMES = {"🗺 Street", "⛰ Terrain", "🛰 Satellite"};
-
-    private TextView place, coords, icon, temp, condition, details;
-    private LinearLayout forecast;
-    private Button unitButton;
+    private final Ui ui = new Ui(this);
+    private LocationFinder locationFinder;
+    private WeatherMap weatherMap;
     private SharedPreferences prefs;
-    private boolean fahrenheit;
-    private JSONObject lastWeather; // kept so the °C/°F switch can redraw without refetching
-    private MapView map;
-    private Marker marker;
-    private int mapType = 0;
-    private double lastLat, lastLon;
-    private String lastPlace;
 
-    interface Task { void run() throws Exception; }
+    private boolean fahrenheit;
+    private int forecastDays;
+
+    // Replies for a place the user has since moved away from are dropped
+    private int requested, shown;
+
+    private double lat, lon;
+    private String placeName;
+    private JSONObject forecast; // kept so unit and day changes redraw without refetching
+    private List<Api.Place> cities;
+    private JSONArray citiesOutlook;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // osmdroid setup must happen before the MapView is inflated; OSM tile servers require a user agent
+        // must run before the MapView is inflated
         Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE));
-        Configuration.getInstance().setUserAgentValue("TownWeather/1.0 (Android student project)");
+        Configuration.getInstance().setUserAgentValue(Api.USER_AGENT);
         setContentView(R.layout.activity_main);
-
-        place = findViewById(R.id.place);
-        coords = findViewById(R.id.coords);
-        icon = findViewById(R.id.icon);
-        temp = findViewById(R.id.temp);
-        condition = findViewById(R.id.condition);
-        details = findViewById(R.id.details);
-        forecast = findViewById(R.id.forecast);
-        setSky(SKY[0]);
 
         prefs = getPreferences(MODE_PRIVATE);
         fahrenheit = prefs.getBoolean("fahrenheit", false);
-        unitButton = findViewById(R.id.unitButton);
-        unitButton.setText(fahrenheit ? "Switch to °C" : "Switch to °F");
-        unitButton.setOnClickListener(v -> {
-            fahrenheit = !fahrenheit;
-            prefs.edit().putBoolean("fahrenheit", fahrenheit).apply();
-            unitButton.setText(fahrenheit ? "Switch to °C" : "Switch to °F");
-            render();
-        });
+        forecastDays = prefs.getInt("forecastDays", 7);
+        locationFinder = new LocationFinder(this);
+        weatherMap = new WeatherMap(this, findViewById(R.id.map), findViewById(R.id.mapTypeButton),
+                point -> showWeather(point.getLatitude(), point.getLongitude(), null));
+        findViewById(R.id.mapFrame).setClipToOutline(true); // rounded corners
+        setSky(Condition.CLEAR.sky(false));
 
-        AutoCompleteTextView townInput = findViewById(R.id.townInput);
-        townInput.setAdapter(new TownAdapter());
-        townInput.setOnItemClickListener((parent, v, pos, id) -> {
-            Town t = (Town) parent.getItemAtPosition(pos);
-            hideKeyboard(townInput);
-            status("Loading…");
-            runAsync(() -> fetchWeather(t.lat, t.lon, t.label));
-        });
-        findViewById(R.id.searchButton).setOnClickListener(v -> searchTown(townInput));
-        townInput.setOnEditorActionListener((v, actionId, e) -> {
-            if (actionId != EditorInfo.IME_ACTION_SEARCH) return false;
-            searchTown(townInput);
-            return true;
-        });
+        setUpSearch();
+        setUpUnitButton();
+        setUpDayPicker();
         findViewById(R.id.locationButton).setOnClickListener(v -> useMyLocation());
+        findViewById(R.id.openMapsButton).setOnClickListener(v -> openInMaps());
+        findViewById(R.id.nearbyStatus).setOnClickListener(v -> loadNearbyCities()); // retry
 
-        setupMap();
         useMyLocation();
     }
 
-    // ---------------- Map ----------------
+    @Override protected void onResume() {
+        super.onResume();
+        this.<MapView>findViewById(R.id.map).onResume();
+    }
 
-    private void setupMap() {
-        map = findViewById(R.id.map);
-        map.setTileSource(MAP_TYPES[0]);
-        map.setMultiTouchControls(true);
-        map.getOverlays().add(new CopyrightOverlay(this)); // map credit, required by the tile licence
-        map.getController().setZoom(4.0);
-        map.getController().setCenter(new GeoPoint(20.0, 78.0));
+    @Override protected void onPause() {
+        super.onPause();
+        this.<MapView>findViewById(R.id.map).onPause();
+    }
 
-        marker = new Marker(map);
-        marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+    @Override protected void onDestroy() {
+        locationFinder.cancel();
+        super.onDestroy();
+    }
 
-        // Tap anywhere on the map -> weather for that spot
-        map.getOverlays().add(new MapEventsOverlay(new MapEventsReceiver() {
-            @Override public boolean singleTapConfirmedHelper(GeoPoint p) {
-                status("Loading…");
-                runAsync(() -> fetchWeather(p.getLatitude(), p.getLongitude(), null));
-                return true;
-            }
-            @Override public boolean longPressHelper(GeoPoint p) { return false; }
-        }));
+    // ---------------- Controls ----------------
 
-        Button mapType = findViewById(R.id.mapTypeButton);
-        mapType.setText(MAP_NAMES[0]);
-        mapType.setOnClickListener(v -> {
-            this.mapType = (this.mapType + 1) % MAP_TYPES.length;
-            map.setTileSource(MAP_TYPES[this.mapType]);
-            mapType.setText(MAP_NAMES[this.mapType]);
+    private void setUpSearch() {
+        AutoCompleteTextView input = findViewById(R.id.townInput);
+        input.setAdapter(new TownAdapter(this));
+        input.setOnItemClickListener((parent, view, position, id) -> {
+            Api.Place town = (Api.Place) parent.getItemAtPosition(position);
+            hideKeyboard(input);
+            showWeather(town.lat, town.lon, town.name);
         });
+        input.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_SEARCH) return false;
+            search(input);
+            return true;
+        });
+        findViewById(R.id.searchButton).setOnClickListener(v -> search(input));
+    }
 
-        findViewById(R.id.openMapsButton).setOnClickListener(v -> {
-            if (lastPlace == null) { toast("Search a place first"); return; }
-            Uri geo = Uri.parse("geo:" + lastLat + "," + lastLon + "?q=" + lastLat + "," + lastLon
-                    + "(" + Uri.encode(lastPlace) + ")");
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, geo));
-            } catch (Exception e) {
-                toast("No maps app installed");
-            }
+    private void setUpUnitButton() {
+        Button button = findViewById(R.id.unitButton);
+        showUnit(button);
+        button.setOnClickListener(v -> {
+            fahrenheit = !fahrenheit;
+            prefs.edit().putBoolean("fahrenheit", fahrenheit).apply();
+            showUnit(button);
+            render();
         });
     }
 
-    @Override protected void onResume() { super.onResume(); map.onResume(); }
-    @Override protected void onPause() { super.onPause(); map.onPause(); }
+    /** "°C  °F" with the unit not in use faded. */
+    private void showUnit(Button button) {
+        SpannableString text = new SpannableString("°C  °F");
+        int faded = fahrenheit ? 0 : 4;
+        text.setSpan(new ForegroundColorSpan(0x66FFFFFF), faded, faded + 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(text);
+    }
 
-    // ---------------- Search: town name -> coordinates (Open-Meteo geocoding) ----------------
+    private void setUpDayPicker() {
+        String[] options = new String[7];
+        for (int i = 0; i < options.length; i++) options[i] = i == 0 ? "1 day" : (i + 1) + " days";
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_days, options);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
 
-    static class Town {
-        final String label;
-        final double lat, lon;
+        Spinner picker = findViewById(R.id.daysSpinner);
+        picker.setAdapter(adapter);
+        picker.setSelection(forecastDays - 1);
+        picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (forecastDays == position + 1) return;
+                forecastDays = position + 1;
+                prefs.edit().putInt("forecastDays", forecastDays).apply();
+                render();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+    }
 
-        Town(JSONObject t) throws Exception {
-            String name = t.getString("name");
-            if (!t.optString("admin1").isEmpty()) name += ", " + t.optString("admin1");
-            if (!t.optString("country").isEmpty()) name += ", " + t.optString("country");
-            label = name;
-            lat = t.getDouble("latitude");
-            lon = t.getDouble("longitude");
+    private void openInMaps() {
+        if (placeName == null) {
+            toast("Search a place first");
+            return;
         }
-
-        @Override public String toString() { return label; } // what the dropdown shows
+        Uri uri = Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon + "(" + Uri.encode(placeName) + ")");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception e) {
+            toast("No maps app installed");
+        }
     }
 
-    /** Background thread only. */
-    private static List<Town> findTowns(String query, int count) throws Exception {
-        JSONArray results = getJson("https://geocoding-api.open-meteo.com/v1/search?count=" + count + "&name="
-                + URLEncoder.encode(query, "UTF-8")).optJSONArray("results");
-        List<Town> towns = new ArrayList<>();
-        for (int i = 0; results != null && i < results.length(); i++) towns.add(new Town(results.getJSONObject(i)));
-        return towns;
-    }
+    // ---------------- Choosing a place ----------------
 
-    // Dropdown suggestions while typing. Filter.performFiltering already runs on a background
-    // thread and skips stale queries while the user keeps typing, so no extra threading/debounce.
-    private class TownAdapter extends ArrayAdapter<Town> {
-        private final Filter filter = new Filter() {
-            @Override protected FilterResults performFiltering(CharSequence q) {
-                FilterResults r = new FilterResults();
-                if (q == null || q.toString().trim().length() < 2) return r;
-                try {
-                    r.values = findTowns(q.toString().trim(), 6);
-                } catch (Exception ignored) {
-                    // offline / API error: just no suggestions
-                }
-                return r;
-            }
-
-            @SuppressWarnings("unchecked")
-            @Override protected void publishResults(CharSequence q, FilterResults r) {
-                clear();
-                if (r.values != null) addAll((List<Town>) r.values);
-            }
-        };
-
-        TownAdapter() { super(MainActivity.this, android.R.layout.simple_dropdown_item_1line); }
-
-        @Override public Filter getFilter() { return filter; }
-    }
-
-    // Search button / keyboard search key: take the best match.
-    private void searchTown(AutoCompleteTextView input) {
-        String town = input.getText().toString().trim();
-        if (town.isEmpty()) { toast("Type a town name"); return; }
+    private void search(AutoCompleteTextView input) {
+        String query = input.getText().toString().trim();
+        if (query.isEmpty()) {
+            toast("Type a town name");
+            return;
+        }
         input.dismissDropDown();
         hideKeyboard(input);
-        status("Searching “" + town + "”…");
-        runAsync(() -> {
-            List<Town> towns = findTowns(town, 1);
-            if (towns.isEmpty()) throw new Exception("No town called “" + town + "” found");
-            Town t = towns.get(0);
-            fetchWeather(t.lat, t.lon, t.label);
-        });
+        locationFinder.cancel();
+        status("Searching “" + query + "”…");
+        int request = ++requested;
+        background(() -> Api.findTowns(query, 1), towns -> {
+            if (request != requested) return;
+            if (towns.isEmpty()) status("No town called “" + query + "” found");
+            else showWeather(towns.get(0).lat, towns.get(0).lon, towns.get(0).name);
+        }, error -> status("Search failed. Check your connection."));
     }
 
-    // ---------------- My location: GPS -> coordinates ----------------
-
-    @SuppressLint("MissingPermission") // checked at the top of the method
     private void useMyLocation() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+        if (!LocationFinder.isPermitted(this)) {
+            requestPermissions(LocationFinder.PERMISSIONS, 1);
             return;
         }
+        ++requested; // a slower earlier search must not override this
         status("Finding your location…");
-        LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
-        Location last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-        if (last == null) last = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-        if (last != null) {
-            onLocation(last);
-            return;
-        }
-        // No cached fix (common on emulators): wait for one.
-        String provider = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-                ? LocationManager.NETWORK_PROVIDER : LocationManager.GPS_PROVIDER;
-        if (!lm.isProviderEnabled(provider)) {
-            status("Location is off. Turn it on, or search a town.");
-            return;
-        }
-        // ponytail: anonymous class, not a lambda — on Android < 11 these extra methods are abstract and a lambda would crash
-        lm.requestSingleUpdate(provider, new LocationListener() {
-            @Override public void onLocationChanged(Location l) { onLocation(l); }
-            @Override public void onStatusChanged(String p, int s, Bundle b) { }
-            @Override public void onProviderEnabled(String p) { }
-            @Override public void onProviderDisabled(String p) { }
-        }, null);
-    }
-
-    private void onLocation(Location l) {
-        runAsync(() -> fetchWeather(l.getLatitude(), l.getLongitude(), null));
+        locationFinder.find(
+                location -> showWeather(location.getLatitude(), location.getLongitude(), null),
+                this::status);
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) useMyLocation();
+        if (LocationFinder.isPermitted(this)) useMyLocation();
         else status("Location permission denied. Search a town instead.");
     }
 
-    // ---------------- Weather: coordinates -> current weather (Open-Meteo) ----------------
-
-    /** Runs on a background thread. name == null means "work out the town name from the coordinates". */
-    private void fetchWeather(double lat, double lon, String name) throws Exception {
-        String placeName = name != null ? name : townName(lat, lon);
-        // Always fetched in °C; the °F view is converted locally. 8 days = today + the upcoming 7.
-        JSONObject w = getJson("https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                + "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
-                + "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=8");
-
-        runOnUiThread(() -> {
-            lastLat = lat;
-            lastLon = lon;
-            lastPlace = placeName;
-            lastWeather = w;
-            render();
-
-            GeoPoint point = new GeoPoint(lat, lon);
-            marker.setPosition(point);
-            if (!map.getOverlays().contains(marker)) map.getOverlays().add(marker);
-            map.getController().animateTo(point, 11.0, 800L);
-            map.invalidate();
-        });
+    /** A null name is looked up from the coordinates. */
+    private void showWeather(double newLat, double newLon, String name) {
+        locationFinder.cancel();
+        status("Loading…");
+        int request = ++requested;
+        background(() -> Pair.create(name != null ? name : townName(newLat, newLon), Api.forecast(newLat, newLon)),
+                result -> {
+                    if (request != requested) return;
+                    shown = request;
+                    lat = newLat;
+                    lon = newLon;
+                    placeName = result.first;
+                    forecast = result.second;
+                    cities = null;
+                    render();
+                    weatherMap.show(lat, lon);
+                    loadNearbyCities();
+                    loadAirQuality();
+                    loadAlerts();
+                },
+                error -> {
+                    if (request == requested) status("Couldn't load the weather. Check your connection.");
+                });
     }
 
-    /** UI thread. Draws lastWeather in the chosen unit; called after a fetch and when the unit changes. */
-    private void render() {
-        if (lastWeather == null) return;
+    private String townName(double atLat, double atLon) {
         try {
-            JSONObject cur = lastWeather.getJSONObject("current");
-            JSONObject daily = lastWeather.getJSONObject("daily");
-            JSONArray days = daily.getJSONArray("time");
-            JSONArray codes = daily.getJSONArray("weather_code");
-            JSONArray max = daily.getJSONArray("temperature_2m_max");
-            JSONArray min = daily.getJSONArray("temperature_2m_min");
-
-            int kind = kind(cur.getInt("weather_code"));
-            boolean night = cur.optInt("is_day", 1) == 0;
-            String unit = fahrenheit ? "°F" : "°C";
-            String tempText = deg(cur.getDouble("temperature_2m")) + unit;
-
-            place.setText(lastPlace);
-            coords.setText(String.format(Locale.US, "%.4f, %.4f", lastLat, lastLon));
-            icon.setText(night && kind == 0 ? "🌙" : EMOJI[kind]);
-            temp.setText(tempText);
-            condition.setText(LABEL[kind] + (night ? " · Night" : ""));
-            details.setText("Feels like " + deg(cur.getDouble("apparent_temperature")) + unit + "\n"
-                    + "High " + deg(max.getDouble(0)) + "°  ·  Low " + deg(min.getDouble(0)) + "°\n"
-                    + "💧 Humidity " + cur.getInt("relative_humidity_2m") + "%   "
-                    + "💨 Wind " + cur.getDouble("wind_speed_10m") + " km/h");
-            setSky(night ? NIGHT : SKY[kind]);
-            marker.setTitle(lastPlace + "\n" + tempText + ", " + LABEL[kind]);
-
-            // Upcoming 7 days (index 0 is today, already shown in the card above)
-            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-            SimpleDateFormat label = new SimpleDateFormat("EEE d", Locale.getDefault());
-            forecast.removeAllViews();
-            for (int i = 1; i < days.length(); i++) {
-                TextView d = new TextView(this);
-                d.setText(label.format(iso.parse(days.getString(i))) + "\n"
-                        + EMOJI[kind(codes.getInt(i))] + "\n"
-                        + deg(max.getDouble(i)) + "° / " + deg(min.getDouble(i)) + "°");
-                d.setGravity(Gravity.CENTER);
-                d.setTextColor(Color.WHITE);
-                d.setTextSize(13);
-                d.setLineSpacing(0, 1.2f);
-                int pad = Math.round(10 * getResources().getDisplayMetrics().density);
-                d.setPadding(pad, 0, pad, 0);
-                forecast.addView(d);
-            }
-            findViewById(R.id.forecastScroll).setVisibility(View.VISIBLE);
-        } catch (Exception e) {
-            status("⚠ Could not read weather data");
-        }
-    }
-
-    private long deg(double celsius) {
-        return Math.round(fahrenheit ? celsius * 9 / 5 + 32 : celsius);
-    }
-
-    private String townName(double lat, double lon) {
-        try {
-            List<Address> list = new Geocoder(this, Locale.getDefault()).getFromLocation(lat, lon, 1);
-            if (list != null && !list.isEmpty()) {
-                Address a = list.get(0);
+            List<Address> matches = new Geocoder(this, Locale.getDefault()).getFromLocation(atLat, atLon, 1);
+            if (matches != null && !matches.isEmpty()) {
+                Address a = matches.get(0);
                 String town = a.getLocality() != null ? a.getLocality()
                         : a.getSubAdminArea() != null ? a.getSubAdminArea() : a.getAdminArea();
                 if (town == null) return a.getCountryName() != null ? a.getCountryName() : "Unknown place";
                 return a.getCountryName() != null ? town + ", " + a.getCountryName() : town;
             }
         } catch (Exception ignored) {
-            // no geocoder backend / offline: fall through
+            // offline or no geocoder on this device
         }
         return "Selected location";
     }
 
-    // Esri tile URLs are .../tile/{z}/{y}/{x} (y before x), so build the URL ourselves.
-    private static ITileSource esri(String name, String service, String credit) {
-        return new OnlineTileSourceBase(name, 0, 19, 256, "",
-                new String[]{"https://server.arcgisonline.com/ArcGIS/rest/services/" + service + "/MapServer/tile/"}, credit) {
-            @Override public String getTileURLString(long tile) {
-                return getBaseUrl() + MapTileIndex.getZoom(tile) + "/" + MapTileIndex.getY(tile) + "/" + MapTileIndex.getX(tile);
-            }
-        };
+    // ---------------- Extra data for the shown place ----------------
+
+    private void loadNearbyCities() {
+        int request = shown;
+        this.<LinearLayout>findViewById(R.id.nearbyList).removeAllViews();
+        nearbyStatus("Finding nearby cities…", false);
+        findViewById(R.id.nearbyPanel).setVisibility(View.VISIBLE);
+
+        double atLat = lat, atLon = lon;
+        background(() -> {
+            List<Api.Place> found = Api.nearbyCities(atLat, atLon);
+            return Pair.create(found, Api.outlook(found));
+        }, result -> {
+            if (request != shown) return;
+            cities = result.first;
+            citiesOutlook = result.second;
+            renderNearbyCities();
+        }, error -> {
+            if (request == shown) nearbyStatus("Couldn't load nearby cities. Tap to retry.", true);
+        });
     }
 
-    private static int kind(int code) {
-        for (int i = 0; i < CODE_MAX.length; i++) if (code <= CODE_MAX[i]) return i;
-        return CODE_MAX.length - 1;
+    private void loadAirQuality() {
+        int request = shown;
+        double atLat = lat, atLon = lon;
+        setText(R.id.air, "–");
+        background(() -> Api.airQuality(atLat, atLon), quality -> {
+            if (request == shown) setText(R.id.air, quality);
+        }, error -> {
+            if (request == shown) setText(R.id.air, "Unavailable");
+        });
+    }
+
+    private void loadAlerts() {
+        int request = shown;
+        double atLat = lat, atLon = lon;
+        showAlerts("Checking cyclone and flood alerts…", false);
+        background(() -> Api.disasterAlerts(atLat, atLon), alerts -> {
+            if (request != shown) return;
+            if (alerts.isEmpty()) showAlerts("No cyclone or flood alerts nearby (GDACS)", false);
+            else showAlerts(alerts, true);
+        }, error -> {
+            // a failed check must never read as "all clear"
+            if (request == shown) showAlerts("Could not check cyclone and flood alerts", false);
+        });
+    }
+
+    // ---------------- Rendering ----------------
+
+    private void render() {
+        if (forecast == null) return;
+        try {
+            renderCurrent();
+            renderWarnings();
+            renderHourly();
+            renderDaily();
+            renderNearbyCities();
+        } catch (JSONException | ParseException e) {
+            status("Could not read weather data");
+        }
+    }
+
+    private void renderCurrent() throws JSONException {
+        JSONObject current = forecast.getJSONObject("current");
+        JSONObject daily = forecast.getJSONObject("daily");
+        Condition condition = Condition.of(current.getInt("weather_code"));
+        boolean night = current.getInt("is_day") == 0;
+        String temperature = degrees(current.getDouble("temperature_2m"));
+
+        findViewById(R.id.status).setVisibility(View.GONE);
+        setText(R.id.place, placeName);
+        setText(R.id.temp, temperature);
+        setText(R.id.condition, condition.label);
+        setText(R.id.details, "High " + degrees(daily.getJSONArray("temperature_2m_max").getDouble(0))
+                + "  ·  Low " + degrees(daily.getJSONArray("temperature_2m_min").getDouble(0))
+                + "  ·  Feels like " + degrees(current.getDouble("apparent_temperature")));
+        this.<ImageView>findViewById(R.id.icon).setImageResource(condition.icon(night));
+
+        setText(R.id.humidity, current.getInt("relative_humidity_2m") + "%");
+        setText(R.id.wind, Math.round(current.getDouble("wind_speed_10m")) + " km/h");
+        setText(R.id.rain, daily.getJSONArray("precipitation_probability_max").optInt(0) + "%");
+        setText(R.id.uv, String.valueOf(Math.round(daily.getJSONArray("uv_index_max").optDouble(0, 0))));
+        setText(R.id.sunrise, clock(daily.getJSONArray("sunrise").getString(0)));
+        setText(R.id.sunset, clock(daily.getJSONArray("sunset").getString(0)));
+
+        setSky(condition.sky(night));
+        weatherMap.setMarkerTitle(placeName + "\n" + temperature + ", " + condition.label);
+    }
+
+    private void renderWarnings() throws JSONException {
+        String[] dayNames = {"Today", "Tomorrow", "In 2 days"};
+        LinearLayout list = findViewById(R.id.warnings);
+        list.removeAllViews();
+        for (int day = 0; day < dayNames.length; day++) {
+            List<String> hazards = Condition.hazards(forecast.getJSONObject("daily"), day);
+            if (hazards.isEmpty()) continue;
+            LinearLayout row = ui.row();
+            row.addView(ui.icon(R.drawable.ic_warning, "Warning", 24));
+            TextView what = ui.text(String.join(", ", hazards), 15, Ui.WHITE);
+            what.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+            row.addView(what, Ui.fill());
+            row.addView(ui.text(dayNames[day], 13, Ui.DIM));
+            list.addView(row);
+        }
+        if (list.getChildCount() == 0) {
+            list.addView(ui.text("No severe weather in the 3-day forecast", 14, Ui.WHITE));
+        }
+        findViewById(R.id.warningPanel).setVisibility(View.VISIBLE);
+    }
+
+    private void renderHourly() throws JSONException {
+        JSONObject hourly = forecast.getJSONObject("hourly");
+        JSONArray times = hourly.getJSONArray("time");
+        LinearLayout strip = findViewById(R.id.hourly);
+        strip.removeAllViews();
+        for (int i = 0; i < times.length(); i++) {
+            Condition condition = Condition.of(hourly.getJSONArray("weather_code").getInt(i));
+            boolean night = hourly.getJSONArray("is_day").getInt(i) == 0;
+            int rainChance = hourly.getJSONArray("precipitation_probability").optInt(i);
+
+            LinearLayout column = ui.column();
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.addView(ui.text(i == 0 ? "Now" : clock(times.getString(i)), 12, Ui.DIM), Ui.wrap());
+            ImageView image = ui.icon(condition.icon(night), condition.label, 28);
+            ((LinearLayout.LayoutParams) image.getLayoutParams()).setMargins(0, ui.dp(8), 0, ui.dp(8));
+            column.addView(image);
+            column.addView(ui.text(degrees(hourly.getJSONArray("temperature_2m").getDouble(i)), 16, Ui.WHITE),
+                    Ui.wrap());
+            // only worth mentioning from 10%
+            column.addView(ui.text(rainChance >= 10 ? rainChance + "%" : " ", 12, Ui.BLUE), Ui.wrap());
+            strip.addView(column, new LinearLayout.LayoutParams(ui.dp(56), LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        findViewById(R.id.hourlyPanel).setVisibility(View.VISIBLE);
+    }
+
+    private void renderDaily() throws JSONException, ParseException {
+        JSONObject daily = forecast.getJSONObject("daily");
+        JSONArray dates = daily.getJSONArray("time");
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        SimpleDateFormat dayName = new SimpleDateFormat("EEE d", Locale.getDefault());
+        LinearLayout list = findViewById(R.id.forecast);
+        list.removeAllViews();
+        // index 0 is today, already shown at the top
+        for (int i = 1; i <= forecastDays && i < dates.length(); i++) {
+            Condition condition = Condition.of(daily.getJSONArray("weather_code").getInt(i));
+            LinearLayout row = ui.row();
+            row.addView(ui.text(dayName.format(iso.parse(dates.getString(i))), 15, Ui.WHITE), Ui.fill());
+            row.addView(ui.icon(condition.icon(false), condition.label, 24));
+            addTemperature(row, daily.getJSONArray("temperature_2m_min").getDouble(i), 56, Ui.DIM);
+            addTemperature(row, daily.getJSONArray("temperature_2m_max").getDouble(i), 48, Ui.WHITE);
+            list.addView(row);
+        }
+        findViewById(R.id.forecastPanel).setVisibility(View.VISIBLE);
+    }
+
+    private void addTemperature(LinearLayout row, double celsius, int widthDp, int color) {
+        TextView view = ui.text(degrees(celsius), 15, color);
+        view.setGravity(Gravity.END);
+        row.addView(view, new LinearLayout.LayoutParams(ui.dp(widthDp), LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void renderNearbyCities() {
+        if (cities == null) return;
+        if (cities.isEmpty()) {
+            nearbyStatus("No cities found nearby", false);
+            return;
+        }
+        LinearLayout list = findViewById(R.id.nearbyList);
+        list.removeAllViews();
+        try {
+            for (int i = 0; i < cities.size(); i++) {
+                Api.Place city = cities.get(i);
+                JSONObject current = citiesOutlook.getJSONObject(i).getJSONObject("current");
+                JSONObject daily = citiesOutlook.getJSONObject(i).getJSONObject("daily");
+                Condition condition = Condition.of(current.getInt("weather_code"));
+                Set<String> hazards = new LinkedHashSet<>(Condition.hazards(daily, 0));
+                hazards.addAll(Condition.hazards(daily, 1));
+
+                LinearLayout middle = ui.column();
+                middle.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+                middle.addView(ui.text(city.name, 16, Ui.WHITE));
+                middle.addView(ui.text(condition.label + " · " + Math.round(city.km) + " km", 13, Ui.DIM));
+                if (!hazards.isEmpty()) middle.addView(ui.text(String.join(", ", hazards), 13, Ui.AMBER));
+
+                LinearLayout row = ui.row();
+                row.addView(ui.icon(condition.icon(current.getInt("is_day") == 0), condition.label, 32));
+                row.addView(middle, Ui.fill());
+                row.addView(ui.text(degrees(current.getDouble("temperature_2m")), 22, Ui.WHITE));
+                ui.makeTappable(row, () -> {
+                    this.<ScrollView>findViewById(R.id.root).smoothScrollTo(0, 0);
+                    showWeather(city.lat, city.lon, city.name);
+                });
+                list.addView(row);
+            }
+            findViewById(R.id.nearbyStatus).setVisibility(View.GONE);
+        } catch (JSONException e) {
+            nearbyStatus("Couldn't load nearby cities. Tap to retry.", true);
+        }
     }
 
     // ---------------- Helpers ----------------
+
+    private String degrees(double celsius) {
+        return Math.round(fahrenheit ? celsius * 9 / 5 + 32 : celsius) + "°";
+    }
+
+    /** "2026-12-28T06:40" becomes "06:40". */
+    private static String clock(String isoTime) {
+        return isoTime.substring(11);
+    }
+
+    private void setText(int id, String text) {
+        this.<TextView>findViewById(id).setText(text);
+    }
+
+    private void status(String message) {
+        setText(R.id.status, message);
+        findViewById(R.id.status).setVisibility(View.VISIBLE);
+    }
+
+    private void nearbyStatus(String message, boolean canRetry) {
+        TextView view = findViewById(R.id.nearbyStatus);
+        view.setText(message);
+        view.setClickable(canRetry);
+        view.setVisibility(View.VISIBLE);
+    }
+
+    private void showAlerts(String message, boolean active) {
+        TextView view = findViewById(R.id.alerts);
+        view.setText(message);
+        view.setCompoundDrawablesRelativeWithIntrinsicBounds(active ? R.drawable.ic_alert : 0, 0, 0, 0);
+    }
 
     private void setSky(int[] colors) {
         findViewById(R.id.root).setBackground(
@@ -411,37 +491,23 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(colors[0]);
     }
 
-    private void hideKeyboard(View v) {
-        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
+    private void hideKeyboard(View view) {
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(view.getWindowToken(), 0);
     }
 
-    private void status(String msg) {
-        coords.setText(msg);
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
-    private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-    }
-
-    private static JSONObject getJson(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(10000);
-        try (Scanner s = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A")) {
-            return new JSONObject(s.next());
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    // Network must not run on the UI thread. Errors are shown in the card.
-    private void runAsync(Task task) {
+    /** Runs work off the main thread and delivers the result or error back on it. */
+    private <T> void background(Callable<T> work, Consumer<T> done, Consumer<Exception> failed) {
         new Thread(() -> {
             try {
-                task.run();
+                T result = work.call();
+                runOnUiThread(() -> done.accept(result));
             } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-                runOnUiThread(() -> status("⚠ " + msg));
+                runOnUiThread(() -> failed.accept(e));
             }
         }).start();
     }
